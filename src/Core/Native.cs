@@ -11,6 +11,10 @@ namespace GlassOverlay
         public const int WS_EX_TOPMOST = 0x8;
         public const int WS_EX_NOACTIVATE = 0x8000000;
 
+        public const int GWL_EXSTYLE = -20;
+        public const int WM_MOUSEACTIVATE = 0x21;
+        public const int MA_NOACTIVATE = 3;
+
         public const int ULW_ALPHA = 2;
         public const byte AC_SRC_OVER = 0;
         public const byte AC_SRC_ALPHA = 1;
@@ -86,6 +90,8 @@ namespace GlassOverlay
         [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int index);
+        [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int index, int value);
         [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
         [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);

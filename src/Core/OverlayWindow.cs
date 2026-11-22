@@ -21,7 +21,7 @@ namespace GlassOverlay
         readonly Dictionary<Keys, double> held = new Dictionary<Keys, double>();
 
         IntPtr target;
-        bool targetFound, wasActive;
+        bool targetFound, wasActive, interactive;
         Rectangle area;
         double last, nextTargetCheck, saveAt;
         int lastSecond = -1;
@@ -34,6 +34,7 @@ namespace GlassOverlay
         {
             this.targetTitle = targetTitle ?? Config.TargetTitle;
             features = new Features(menu);
+            menu.CloseRequested = Close;
             LoadSettings();
 
             int screenH = Screen.PrimaryScreen.Bounds.Height;
@@ -91,6 +92,7 @@ namespace GlassOverlay
             }
             if (active) PollKeys(now);
 
+            SetInteractive(active && menu.Visible);
             bool moving = menu.Update(dt);
             bool changed = features.Update(dt);
 
@@ -162,6 +164,66 @@ namespace GlassOverlay
             if (!HasTarget) return true;
             if (!targetFound) return false;
             return !Config.OnlyWhenTargetFocused || Native.GetForegroundWindow() == target;
+        }
+
+        // ---------- mouse ----------
+
+        // While the menu is open the window accepts clicks on drawn pixels (fully transparent
+        // pixels still pass through). Otherwise every click goes straight to the game.
+        void SetInteractive(bool on)
+        {
+            if (on == interactive) return;
+            interactive = on;
+            int style = Native.GetWindowLong(Handle, Native.GWL_EXSTYLE);
+            style = on ? style & ~Native.WS_EX_TRANSPARENT : style | Native.WS_EX_TRANSPARENT;
+            Native.SetWindowLong(Handle, Native.GWL_EXSTYLE, style);
+            if (!on) menu.MouseUp();
+        }
+
+        void MouseChanged()
+        {
+            dirty = true;
+            saveAt = clock.Elapsed.TotalSeconds + 0.5;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            // Clicking the overlay must never take focus away from the game.
+            if (m.Msg == Native.WM_MOUSEACTIVATE)
+            {
+                m.Result = (IntPtr)Native.MA_NOACTIVATE;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            if (menu.MouseMove(e.Location)) dirty = true;
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            menu.MouseDown(e.Location, e.Button);
+            MouseChanged();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            menu.MouseUp();
+            MouseChanged();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            menu.Wheel(e.Location, e.Delta);
+            MouseChanged();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            menu.MouseLeave();
+            dirty = true;
         }
 
         // ---------- settings ----------

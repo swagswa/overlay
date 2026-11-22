@@ -26,6 +26,9 @@ namespace GlassOverlay
 
         public abstract void Change(int dir);          // Left / Right arrows
         public virtual void Press() { Change(1); }     // Enter or hotkey
+        public virtual void Click(float x, MouseButtons button) { if (button == MouseButtons.Right) Change(-1); else Press(); }
+        public virtual void Drag(float x) { }          // mouse moved while the button is held
+        public virtual bool UsesWheel { get { return true; } }
         public abstract void Reset();
         public virtual bool Animate(float dt) { return false; } // true while still moving
 
@@ -57,6 +60,7 @@ namespace GlassOverlay
         float turn; // 0 expanded .. 1 collapsed
 
         public override float Height { get { return Theme.SectionHeight; } }
+        public override bool UsesWheel { get { return false; } }
         public override void Change(int dir) { Collapsed = !Collapsed; Notify(); }
         public override void Reset() { }
         public override string Save() { return Collapsed ? "collapsed" : "open"; }
@@ -112,6 +116,7 @@ namespace GlassOverlay
         public float Value, Min, Max, Step, Default;
         public string Format = "0";   // "0.0" for one decimal, etc.
         float shown;
+        RectangleF track;             // last drawn track, for mouse input
 
         public Slider(float min, float max, float value, float step)
         {
@@ -126,6 +131,16 @@ namespace GlassOverlay
         }
 
         public override void Press() { }
+        public override void Click(float x, MouseButtons button) { Drag(x); }
+
+        public override void Drag(float x)
+        {
+            if (track.Width <= 0f) return;
+            float t = (x - track.X) / track.Width;
+            float v = Clamp(Min + t * (Max - Min));
+            if (v != Value) { Value = v; Notify(); }
+        }
+
         public override void Reset() { if (Value != Default) { Value = Default; Notify(); } }
         public override string Save() { return Value.ToString(CultureInfo.InvariantCulture); }
 
@@ -149,7 +164,7 @@ namespace GlassOverlay
             c.TextRight(Value.ToString(Format), right, cy, 12f, selected ? c.T.Text : c.T.TextDim);
 
             float w = c.S(84f), h = c.S(3f);
-            var track = new RectangleF(right - valueW - w, cy - h / 2f, w, h);
+            track = new RectangleF(right - valueW - w, cy - h / 2f, w, h);
             float t = Max > Min ? (shown - Min) / (Max - Min) : 0f;
             c.Fill(track, c.T.Track, h / 2f);
             if (t > 0f) c.Fill(new RectangleF(track.X, track.Y, w * t, h), c.T.On, h / 2f);
@@ -212,6 +227,7 @@ namespace GlassOverlay
         float flash;
 
         public override bool DrawsOwnHighlight { get { return true; } }
+        public override bool UsesWheel { get { return false; } }
         public override void Change(int dir) { Press(); }
 
         public override void Press()
@@ -255,9 +271,17 @@ namespace GlassOverlay
         public string Title = "Overlay";
         public bool Visible = true;
 
+        public Action CloseRequested;   // the header close button was clicked
+
         int selected = -1;
         float selTop;   // animated y offset of the highlight (unscaled)
         float fade;     // 0 hidden .. 1 shown
+
+        // Last drawn layout, used for mouse hit testing (pixels relative to the overlay).
+        RectangleF panelRect, closeRect;
+        RectangleF[] rows = new RectangleF[0];
+        bool hoverClose;
+        int dragging = -1;
 
         // ---------- building ----------
 
@@ -366,6 +390,66 @@ namespace GlassOverlay
             if (selected >= 0) Items[selected].Press();
         }
 
+        // ---------- mouse ----------
+
+        public bool Contains(PointF p)
+        {
+            return Visible && panelRect.Contains(p);
+        }
+
+        // Returns true when something under the cursor changed and the menu must redraw.
+        public bool MouseMove(PointF p)
+        {
+            bool before = hoverClose;
+            int prev = selected;
+            hoverClose = closeRect.Contains(p);
+            if (dragging >= 0) { Items[dragging].Drag(p.X); return true; }
+            int i = RowAt(p);
+            if (i >= 0) selected = i;
+            return before != hoverClose || prev != selected;
+        }
+
+        public void MouseDown(PointF p, MouseButtons button)
+        {
+            if (!Visible) return;
+            if (closeRect.Contains(p))
+            {
+                if (CloseRequested != null) CloseRequested();
+                return;
+            }
+            int i = RowAt(p);
+            if (i < 0) return;
+            selected = i;
+            Items[i].Click(p.X, button);
+            if (button == MouseButtons.Left) dragging = i;
+        }
+
+        public void MouseUp()
+        {
+            dragging = -1;
+        }
+
+        public void MouseLeave()
+        {
+            hoverClose = false;
+        }
+
+        public void Wheel(PointF p, int delta)
+        {
+            int i = RowAt(p);
+            if (i < 0 || !Items[i].UsesWheel) return;
+            selected = i;
+            Items[i].Change(delta > 0 ? 1 : -1);
+        }
+
+        int RowAt(PointF p)
+        {
+            if (!Visible) return -1;
+            for (int i = 0; i < rows.Length && i < Items.Count; i++)
+                if (!IsHidden(i) && rows[i].Contains(p)) return i;
+            return -1;
+        }
+
         // ---------- animation ----------
 
         // Returns true while anything is still moving.
@@ -411,10 +495,19 @@ namespace GlassOverlay
             float pad = c.S(Theme.Padding);
             c.Surface(r, c.S(Theme.Radius));
 
-            // Header: title left, show/hide hint right, divider below.
+            panelRect = r;
+            if (rows.Length != Items.Count) rows = new RectangleF[Items.Count];
+
+            // Header: title left, close button right, divider below.
             float hy = r.Y + c.S(Theme.HeaderHeight) / 2f;
             c.Text(Title, r.X + pad, hy, 13.5f, c.T.Text, true);
-            c.TextRight("Ins", r.Right - pad, hy, 11.5f, c.T.TextDim);
+            float cs = c.S(24f);
+            closeRect = new RectangleF(r.Right - c.S(9f) - cs, hy - cs / 2f, cs, cs);
+            if (hoverClose) c.Fill(closeRect, c.T.Selection, c.S(6f));
+            float xr = c.S(4f), ccx = closeRect.X + cs / 2f;
+            Color xc = hoverClose ? c.T.Text : c.T.TextDim;
+            c.Line(ccx - xr, hy - xr, ccx + xr, hy + xr, xc, c.S(1.4f));
+            c.Line(ccx - xr, hy + xr, ccx + xr, hy - xr, xc, c.S(1.4f));
             float dy = r.Y + c.S(Theme.HeaderHeight);
             c.Line(r.X, dy, r.Right, dy, c.T.Hairline, 1f);
 
@@ -429,10 +522,11 @@ namespace GlassOverlay
             float top = r.Y + c.S(Theme.HeaderHeight + 4f);
             for (int i = 0; i < Items.Count; i++)
             {
-                if (IsHidden(i)) continue;
+                if (IsHidden(i)) { rows[i] = RectangleF.Empty; continue; }
                 var it = Items[i];
                 float ih = c.S(it.Height);
-                it.Draw(c, new RectangleF(r.X + inset, top, r.Width - inset * 2, ih), pad - inset, i == selected);
+                rows[i] = new RectangleF(r.X + inset, top, r.Width - inset * 2, ih);
+                it.Draw(c, rows[i], pad - inset, i == selected);
                 top += ih;
             }
         }

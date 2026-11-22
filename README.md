@@ -1,4 +1,4 @@
-# Overlay
+﻿# Overlay
 
 Minimal in-game overlay menu for Windows: toggles, sliders, choices and buttons you wire to your own code.
 Flat dark/light themes, collapsible sections, hotkeys, settings saved between runs.
@@ -24,6 +24,8 @@ Needs only .NET Framework 4.x (preinstalled on Windows 10/11). No Visual Studio 
 | Enter | toggle / press |
 | End | quit |
 | per-entry hotkeys | work even when the menu is hidden |
+
+Mouse works while the menu is open: click entries, drag sliders, scroll to change values, right-click a choice to go back, close button in the header. With the menu hidden, every click goes to the game. The overlay never takes focus from the game.
 
 ## Editing: you only need 3 files
 
