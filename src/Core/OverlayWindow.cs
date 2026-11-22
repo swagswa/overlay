@@ -1,0 +1,267 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Windows.Forms;
+
+namespace GlassOverlay
+{
+    // Click-through, topmost, per-pixel-alpha window that follows the target window's client area.
+    // It only redraws when something changes, so it costs nothing while idle.
+    internal sealed class OverlayWindow : Form
+    {
+        readonly Menu menu = new Menu();
+        readonly Features features;
+        readonly string targetTitle;
+        readonly Timer timer = new Timer();
+        readonly Stopwatch clock = new Stopwatch();
+        readonly Dictionary<Keys, double> held = new Dictionary<Keys, double>();
+
+        IntPtr target;
+        Rectangle area;
+        double last, nextTargetCheck;
+        int lastSecond = -1;
+        bool dirty = true;
+
+        IntPtr memDc, dib, oldBmp;
+        Bitmap surface;
+
+        public OverlayWindow(string targetTitle)
+        {
+            this.targetTitle = targetTitle;
+            features = new Features(menu);
+
+            int screenH = Screen.PrimaryScreen.Bounds.Height;
+            Theme.Scale = screenH >= 2000 ? 1.5f : (screenH >= 1400 ? 1.25f : 1f);
+
+            Text = "Overlay";
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            TopMost = true;
+
+            timer.Interval = 15;
+            timer.Tick += (s, e) => Tick();
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= Native.WS_EX_LAYERED | Native.WS_EX_TRANSPARENT | Native.WS_EX_TOOLWINDOW
+                            | Native.WS_EX_TOPMOST | Native.WS_EX_NOACTIVATE;
+                return cp;
+            }
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            clock.Start();
+            UpdateTarget();
+            timer.Start();
+        }
+
+        void Tick()
+        {
+            double now = clock.Elapsed.TotalSeconds;
+            float dt = (float)Math.Min(0.1, now - last);
+            last = now;
+
+            if (now >= nextTargetCheck)
+            {
+                UpdateTarget();
+                nextTargetCheck = now + 0.25;
+            }
+
+            PollKeys(now);
+            bool moving = menu.Update(dt);
+
+            int sec = DateTime.Now.Second;
+            if (dirty || moving || sec != lastSecond)
+            {
+                Render();
+                lastSecond = sec;
+                dirty = false;
+            }
+        }
+
+        // ---------- target tracking ----------
+
+        void UpdateTarget()
+        {
+            Rectangle r = Screen.PrimaryScreen.Bounds;
+            if (targetTitle != null)
+            {
+                if (!Native.IsWindow(target)) target = Native.FindWindow(null, targetTitle);
+                Native.RECT cr;
+                if (target != IntPtr.Zero && !Native.IsIconic(target) && Native.GetClientRect(target, out cr) && cr.Right > 0 && cr.Bottom > 0)
+                {
+                    var origin = new Native.POINT(0, 0);
+                    Native.ClientToScreen(target, ref origin);
+                    r = new Rectangle(origin.X, origin.Y, cr.Right, cr.Bottom);
+                }
+            }
+
+            if (r != area)
+            {
+                area = r;
+                Bounds = r;
+                CreateSurface(r.Width, r.Height);
+                dirty = true;
+            }
+        }
+
+        // ---------- input ----------
+
+        void PollKeys(double now)
+        {
+            Key(Keys.Insert, now, false, () => menu.Visible = !menu.Visible);
+            Key(Keys.End, now, false, Close);
+
+            if (menu.Visible)
+            {
+                Key(Keys.Up, now, true, () => menu.Move(-1));
+                Key(Keys.Down, now, true, () => menu.Move(1));
+                Key(Keys.Left, now, true, () => menu.ChangeSelected(-1));
+                Key(Keys.Right, now, true, () => menu.ChangeSelected(1));
+                Key(Keys.Enter, now, false, menu.PressSelected);
+            }
+
+            foreach (var it in menu.Items)
+            {
+                var item = it;
+                if (item.Hotkey != Keys.None) Key(item.Hotkey, now, false, item.Press);
+            }
+        }
+
+        // Fires on press; repeatable keys auto-repeat while held.
+        void Key(Keys key, double now, bool repeat, Action action)
+        {
+            bool down = (Native.GetAsyncKeyState((int)key) & 0x8000) != 0;
+            double next;
+            bool wasDown = held.TryGetValue(key, out next);
+
+            if (!down)
+            {
+                if (wasDown) held.Remove(key);
+                return;
+            }
+            if (!wasDown)
+            {
+                held[key] = now + 0.35;
+                action();
+                dirty = true;
+            }
+            else if (repeat && now >= next)
+            {
+                held[key] = now + 0.07;
+                action();
+                dirty = true;
+            }
+        }
+
+        // ---------- rendering ----------
+
+        void CreateSurface(int w, int h)
+        {
+            FreeSurface();
+            var bi = new Native.BITMAPINFOHEADER();
+            bi.biSize = 40;
+            bi.biWidth = w;
+            bi.biHeight = -h; // top-down rows
+            bi.biPlanes = 1;
+            bi.biBitCount = 32;
+
+            IntPtr bits;
+            memDc = Native.CreateCompatibleDC(IntPtr.Zero);
+            dib = Native.CreateDIBSection(memDc, ref bi, 0, out bits, IntPtr.Zero, 0);
+            oldBmp = Native.SelectObject(memDc, dib);
+            // GDI+ draws straight into the DIB memory: no per-frame copies.
+            surface = new Bitmap(w, h, w * 4, PixelFormat.Format32bppPArgb, bits);
+        }
+
+        void FreeSurface()
+        {
+            if (surface != null) { surface.Dispose(); surface = null; }
+            if (memDc != IntPtr.Zero)
+            {
+                Native.SelectObject(memDc, oldBmp);
+                Native.DeleteObject(dib);
+                Native.DeleteDC(memDc);
+                memDc = IntPtr.Zero;
+            }
+        }
+
+        void Render()
+        {
+            if (surface == null) return;
+            using (var g = Graphics.FromImage(surface))
+            {
+                g.Clear(Color.Transparent);
+                var c = new Canvas(g, area.Width, area.Height);
+                features.Draw(c);
+                menu.Draw(c);
+            }
+
+            IntPtr screenDc = Native.GetDC(IntPtr.Zero);
+            try
+            {
+                var dst = new Native.POINT(area.X, area.Y);
+                var size = new Native.SIZE(area.Width, area.Height);
+                var src = new Native.POINT(0, 0);
+                var blend = new Native.BLENDFUNCTION();
+                blend.BlendOp = Native.AC_SRC_OVER;
+                blend.SourceConstantAlpha = 255;
+                blend.AlphaFormat = Native.AC_SRC_ALPHA;
+                Native.UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, Native.ULW_ALPHA);
+            }
+            finally
+            {
+                Native.ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            timer.Stop();
+            timer.Dispose();
+            FreeSurface();
+            base.OnFormClosed(e);
+        }
+    }
+
+    // Renders one frame over a synthetic backdrop to a PNG, for screenshots and quick visual checks.
+    internal static class Preview
+    {
+        public static void Render(string path, bool dark)
+        {
+            const int w = 1600, h = 900;
+            var menu = new Menu();
+            var features = new Features(menu);
+            if (dark)
+                foreach (var it in menu.Items)
+                    if (it.Label == "Theme") it.Change(1);
+            menu.Move(1);
+            for (int i = 0; i < 120; i++) menu.Update(1f / 60f);
+
+            using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
+            using (var g = Graphics.FromImage(bmp))
+            {
+                Canvas.Setup(g);
+                using (var bg = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, w, h + 1),
+                    Color.FromArgb(255, 92, 120, 150), Color.FromArgb(255, 40, 52, 66), 90f))
+                    g.FillRectangle(bg, 0, 0, w, h);
+                var c = new Canvas(g, w, h);
+                c.Fill(new RectangleF(0, h * 0.62f, w, h * 0.38f), Color.FromArgb(70, 20, 26, 30));
+                features.Draw(c);
+                menu.Draw(c);
+                bmp.Save(path, ImageFormat.Png);
+            }
+        }
+    }
+}
