@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -238,15 +238,15 @@ namespace GlassOverlay
     // Renders one frame over a synthetic backdrop to a PNG, for screenshots and quick visual checks.
     internal static class Preview
     {
-        public static void Render(string path, bool dark)
+        public static void Render(string path, bool light)
         {
             const int w = 1600, h = 900;
             var menu = new Menu();
             var features = new Features(menu);
-            if (dark)
+            if (light)
                 foreach (var it in menu.Items)
                     if (it.Label == "Theme") it.Change(1);
-            menu.Move(1);
+            menu.Move(2);
             for (int i = 0; i < 120; i++) menu.Update(1f / 60f);
 
             using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb))

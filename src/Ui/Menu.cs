@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
@@ -9,6 +9,7 @@ namespace GlassOverlay
     // Menu entries. Each entry keeps its own value: read it from Features.
     //   Toggle  -> .On          Slider -> .Value
     //   Choice  -> .Index/.Text Button -> runs an action when pressed
+    //   Section -> collapsible group header
     // Every entry has an optional `Changed` callback.
     // ======================================================================
 
@@ -18,14 +19,25 @@ namespace GlassOverlay
         public Keys Hotkey = Keys.None;   // works even when the menu is hidden
         public Action Changed;            // called after the value changes
 
-        public virtual bool Selectable { get { return true; } }
         public virtual float Height { get { return Theme.RowHeight; } }
+        public virtual bool DrawsOwnHighlight { get { return false; } }
 
         public abstract void Change(int dir);          // Left / Right arrows
         public virtual void Press() { Change(1); }     // Enter or hotkey
         public abstract void Reset();
         public virtual bool Animate(float dt) { return false; } // true while still moving
-        public abstract void DrawValue(Canvas c, float right, float cy, bool selected);
+
+        // Draws the whole row. r is the row rectangle, inner content starts at r.X + padding.
+        public virtual void Draw(Canvas c, RectangleF r, float pad, bool selected)
+        {
+            float cy = r.Y + r.Height / 2f;
+            c.Text(Label, r.X + pad, cy, Theme.FontSize, c.T.Text);
+            if (Hotkey != Keys.None)
+                c.Text(Hotkey.ToString(), r.X + pad + c.Measure(Label, Theme.FontSize) + c.S(8f), cy, 11.5f, c.T.TextDim);
+            DrawValue(c, r.Right - pad, cy, selected);
+        }
+
+        protected virtual void DrawValue(Canvas c, float right, float cy, bool selected) { }
 
         protected void Notify()
         {
@@ -35,11 +47,26 @@ namespace GlassOverlay
 
     internal sealed class Section : MenuItem
     {
-        public override bool Selectable { get { return false; } }
+        public bool Collapsed;
+        float turn; // 0 expanded .. 1 collapsed
+
         public override float Height { get { return Theme.SectionHeight; } }
-        public override void Change(int dir) { }
+        public override void Change(int dir) { Collapsed = !Collapsed; Notify(); }
         public override void Reset() { }
-        public override void DrawValue(Canvas c, float right, float cy, bool selected) { }
+
+        public override bool Animate(float dt)
+        {
+            turn = Anim.To(turn, Collapsed ? 1f : 0f, dt, 20f);
+            return turn != (Collapsed ? 1f : 0f);
+        }
+
+        public override void Draw(Canvas c, RectangleF r, float pad, bool selected)
+        {
+            float cy = r.Y + r.Height / 2f;
+            Color col = selected ? c.T.Text : c.T.TextDim;
+            c.Chevron(r.X + pad + c.S(4f), cy, 90f - 90f * turn, col, 3.5f);
+            c.Text(Label, r.X + pad + c.S(16f), cy, 12.5f, col);
+        }
     }
 
     internal sealed class Toggle : MenuItem
@@ -55,20 +82,18 @@ namespace GlassOverlay
 
         public override bool Animate(float dt)
         {
-            knob = Anim.To(knob, On ? 1f : 0f, dt);
+            knob = Anim.To(knob, On ? 1f : 0f, dt, 20f);
             return knob != (On ? 1f : 0f);
         }
 
-        public override void DrawValue(Canvas c, float right, float cy, bool selected)
+        protected override void DrawValue(Canvas c, float right, float cy, bool selected)
         {
-            float w = c.S(38f), h = c.S(22f);
+            float w = c.S(28f), h = c.S(16f);
             var track = new RectangleF(right - w, cy - h / 2f, w, h);
-            c.Fill(track, Anim.Mix(c.T.Track, c.T.Accent, knob), h / 2f);
-
+            c.Fill(track, Anim.Mix(c.T.Track, c.T.On, knob), h / 2f);
             float d = h - c.S(4f);
             float kx = track.X + c.S(2f) + (w - c.S(4f) - d) * knob + d / 2f;
-            c.Circle(kx, cy + c.S(0.8f), d / 2f + c.S(0.5f), Color.FromArgb(28, 0, 0, 0));
-            c.Circle(kx, cy, d / 2f, c.T.Knob);
+            c.Circle(kx, cy, d / 2f, Anim.Mix(c.T.KnobOff, c.T.KnobOn, knob));
         }
     }
 
@@ -99,20 +124,17 @@ namespace GlassOverlay
             return shown != Value;
         }
 
-        public override void DrawValue(Canvas c, float right, float cy, bool selected)
+        protected override void DrawValue(Canvas c, float right, float cy, bool selected)
         {
-            float valueW = c.S(30f);
-            c.TextRight(Value.ToString(Format), right, cy, 12.5f, selected ? c.T.Text : c.T.TextDim);
+            float valueW = c.S(26f);
+            c.TextRight(Value.ToString(Format), right, cy, 12f, selected ? c.T.Text : c.T.TextDim);
 
-            float w = c.S(96f), h = c.S(4f);
+            float w = c.S(84f), h = c.S(3f);
             var track = new RectangleF(right - valueW - w, cy - h / 2f, w, h);
             float t = Max > Min ? (shown - Min) / (Max - Min) : 0f;
             c.Fill(track, c.T.Track, h / 2f);
-            if (t > 0f) c.Fill(new RectangleF(track.X, track.Y, w * t, h), c.T.Accent, h / 2f);
-
-            float kx = track.X + w * t, r = c.S(7f);
-            c.Circle(kx, cy + c.S(0.8f), r + c.S(0.5f), Color.FromArgb(34, 0, 0, 0));
-            c.Circle(kx, cy, r, c.T.Knob);
+            if (t > 0f) c.Fill(new RectangleF(track.X, track.Y, w * t, h), c.T.On, h / 2f);
+            c.Circle(track.X + w * t, cy, c.S(5f), c.T.On);
         }
 
         float Clamp(float v)
@@ -141,25 +163,27 @@ namespace GlassOverlay
 
         public override void Reset() { if (Index != Default) { Index = Default; Notify(); } }
 
-        public override void DrawValue(Canvas c, float right, float cy, bool selected)
+        protected override void DrawValue(Canvas c, float right, float cy, bool selected)
         {
             float chev = c.S(12f);
-            Color col = selected ? c.T.Text : c.T.TextDim;
-            c.TextRight(Text, right - chev, cy, 13f, col);
+            c.TextRight(Text, right - chev, cy, 12f, selected ? c.T.Text : c.T.TextDim);
+            c.Chevron(right - c.S(3f), cy, 0f, c.T.TextDim, 3.5f);
             if (selected)
             {
-                float lx = right - chev - c.Measure(Text, 13f) - chev / 2f - c.S(3f);
-                c.Chevron(lx, cy, -1, c.T.TextDim);
-                c.Chevron(right - c.S(3f), cy, 1, c.T.TextDim);
+                float lx = right - chev - c.Measure(Text, 12f) - c.S(9f);
+                c.Chevron(lx, cy, 180f, c.T.TextDim, 3.5f);
             }
         }
     }
 
+    // Pill button, like "+ New bot". Filled = primary look, outlined otherwise.
     internal sealed class Button : MenuItem
     {
         public Action OnPress;
+        public bool Filled;
         float flash;
 
+        public override bool DrawsOwnHighlight { get { return true; } }
         public override void Change(int dir) { Press(); }
 
         public override void Press()
@@ -173,13 +197,24 @@ namespace GlassOverlay
 
         public override bool Animate(float dt)
         {
-            flash = Anim.To(flash, 0f, dt, 6f);
+            flash = Anim.To(flash, 0f, dt, 8f);
             return flash > 0f;
         }
 
-        public float Flash { get { return flash; } }
-
-        public override void DrawValue(Canvas c, float right, float cy, bool selected) { }
+        public override void Draw(Canvas c, RectangleF r, float pad, bool selected)
+        {
+            float h = c.S(24f);
+            float w = c.Measure(Label, 12.5f, true) + c.S(24f);
+            var pill = new RectangleF(r.X + pad - c.S(2f), r.Y + (r.Height - h) / 2f, w, h);
+            bool fill = Filled || selected;
+            Color bg = fill ? c.T.On : c.T.Selection;
+            if (flash > 0f) bg = Anim.Mix(bg, c.T.Track, flash);
+            c.Fill(pill, bg, c.S(7f));
+            if (!fill) c.Stroke(pill, c.T.SelectionBorder, c.S(7f));
+            c.TextCenter(Label, pill.X + w / 2f, pill.Y + h / 2f, 12.5f, fill ? c.T.OnText : c.T.Text, true);
+            if (Hotkey != Keys.None)
+                c.Text(Hotkey.ToString(), pill.Right + c.S(8f), pill.Y + h / 2f, 11.5f, c.T.TextDim);
+        }
     }
 
     // ======================================================================
@@ -198,9 +233,9 @@ namespace GlassOverlay
 
         // ---------- building ----------
 
-        public Section Section(string title)
+        public Section Section(string title, bool collapsed = false)
         {
-            return Add(new Section { Label = title.ToUpperInvariant() });
+            return Add(new Section { Label = title, Collapsed = collapsed });
         }
 
         public Toggle Toggle(string label, bool on = false, Keys hotkey = Keys.None)
@@ -218,9 +253,9 @@ namespace GlassOverlay
             return Add(new Choice(options) { Label = label });
         }
 
-        public Button Button(string label, Action onPress, Keys hotkey = Keys.None)
+        public Button Button(string label, Action onPress, Keys hotkey = Keys.None, bool filled = false)
         {
-            return Add(new Button { Label = label, OnPress = onPress, Hotkey = hotkey });
+            return Add(new Button { Label = label, OnPress = onPress, Hotkey = hotkey, Filled = filled });
         }
 
         public void ResetAll()
@@ -231,12 +266,21 @@ namespace GlassOverlay
         T Add<T>(T item) where T : MenuItem
         {
             Items.Add(item);
-            if (selected < 0 && item.Selectable)
-            {
-                selected = Items.Count - 1;
-                selTop = TopOf(selected);
-            }
+            if (selected < 0) selected = Items.Count - 1;
+            selTop = TopOf(selected);
             return item;
+        }
+
+        // An entry is hidden when the section above it is collapsed.
+        bool IsHidden(int index)
+        {
+            if (Items[index] is Section) return false;
+            for (int i = index - 1; i >= 0; i--)
+            {
+                var s = Items[i] as Section;
+                if (s != null) return s.Collapsed;
+            }
+            return false;
         }
 
         // ---------- input ----------
@@ -248,7 +292,7 @@ namespace GlassOverlay
             for (int n = 0; n < Items.Count; n++)
             {
                 i = ((i + dir) % Items.Count + Items.Count) % Items.Count;
-                if (Items[i].Selectable) { selected = i; return; }
+                if (!IsHidden(i)) { selected = i; return; }
             }
         }
 
@@ -268,12 +312,12 @@ namespace GlassOverlay
         public bool Update(float dt)
         {
             bool moving = false;
-            fade = Anim.To(fade, Visible ? 1f : 0f, dt, 16f);
+            fade = Anim.To(fade, Visible ? 1f : 0f, dt, 18f);
             moving |= fade != (Visible ? 1f : 0f);
             if (selected >= 0)
             {
                 float target = TopOf(selected);
-                selTop = Anim.To(selTop, target, dt, 22f);
+                selTop = Anim.To(selTop, target, dt, 24f);
                 moving |= selTop != target;
             }
             foreach (var it in Items) moving |= it.Animate(dt);
@@ -282,13 +326,11 @@ namespace GlassOverlay
 
         // ---------- drawing ----------
 
-        const float HeaderH = 46f;
-        const float FooterH = 34f;
-
         float TopOf(int index)
         {
-            float y = HeaderH;
-            for (int i = 0; i < index; i++) y += Items[i].Height;
+            float y = Theme.HeaderHeight + 4f;
+            for (int i = 0; i < index; i++)
+                if (!IsHidden(i)) y += Items[i].Height;
             return y;
         }
 
@@ -296,56 +338,43 @@ namespace GlassOverlay
         {
             if (fade <= 0f) return;
             float w = c.S(Theme.MenuWidth);
-            float h = c.S(TopOf(Items.Count) + FooterH);
+            float h = c.S(TopOf(Items.Count) + 8f);
             float x = c.S(Theme.MenuX);
-            float y = c.S(Theme.MenuY) - (1f - fade) * c.S(8f);
+            float y = c.S(Theme.MenuY) - (1f - fade) * c.S(6f);
             var panel = new RectangleF(x, y, w, h);
-            var bounds = new RectangleF(x - c.S(16f), y - c.S(16f), w + c.S(32f), h + c.S(36f));
+            var bounds = new RectangleF(x - c.S(8f), y - c.S(8f), w + c.S(16f), h + c.S(18f));
             c.Layer(bounds, fade, lc => DrawPanel(lc, panel));
         }
 
         void DrawPanel(Canvas c, RectangleF r)
         {
             float pad = c.S(Theme.Padding);
-            float right = r.Right - pad;
             c.Surface(r, c.S(Theme.Radius));
-            c.Text(Title, r.X + pad, r.Y + c.S(26f), 15f, c.T.Text, true);
 
-            if (selected >= 0)
+            // Header: title left, show/hide hint right, divider below.
+            float hy = r.Y + c.S(Theme.HeaderHeight) / 2f;
+            c.Text(Title, r.X + pad, hy, 13.5f, c.T.Text, true);
+            c.TextRight("Ins", r.Right - pad, hy, 11.5f, c.T.TextDim);
+            float dy = r.Y + c.S(Theme.HeaderHeight);
+            c.Line(r.X, dy, r.Right, dy, c.T.Hairline, 1f);
+
+            float inset = c.S(6f);
+            if (selected >= 0 && !Items[selected].DrawsOwnHighlight)
             {
-                var hl = new RectangleF(r.X + c.S(8f), r.Y + c.S(selTop + 1f), r.Width - c.S(16f), c.S(Theme.RowHeight - 2f));
-                var btn = Items[selected] as Button;
-                Color fill = btn != null ? Anim.Mix(c.T.Selection, Anim.Alpha(c.T.Accent, 0.22f), btn.Flash) : c.T.Selection;
-                c.Fill(hl, fill, c.S(8f));
+                var hl = new RectangleF(r.X + inset, r.Y + c.S(selTop + 1f), r.Width - inset * 2, c.S(Items[selected].Height - 2f));
+                c.Fill(hl, c.T.Selection, c.S(7f));
+                c.Stroke(hl, c.T.SelectionBorder, c.S(7f));
             }
 
-            float top = r.Y + c.S(HeaderH);
+            float top = r.Y + c.S(Theme.HeaderHeight + 4f);
             for (int i = 0; i < Items.Count; i++)
             {
+                if (IsHidden(i)) continue;
                 var it = Items[i];
                 float ih = c.S(it.Height);
-                if (it is Section)
-                {
-                    c.Text(it.Label, r.X + pad, top + ih - c.S(9f), 10.5f, c.T.TextDim, true);
-                }
-                else
-                {
-                    float cy = top + ih / 2f;
-                    bool sel = i == selected;
-                    Color labelColor = it is Button ? c.T.Accent : c.T.Text;
-                    c.Text(it.Label, r.X + pad, cy, 13f, labelColor);
-                    if (it.Hotkey != Keys.None)
-                    {
-                        float lx = r.X + pad + c.Measure(it.Label, 13f) + c.S(8f);
-                        c.Text(it.Hotkey.ToString(), lx, cy, 11f, c.T.TextDim);
-                    }
-                    it.DrawValue(c, right, cy, sel);
-                }
+                it.Draw(c, new RectangleF(r.X + inset, top, r.Width - inset * 2, ih), pad - inset, i == selected);
                 top += ih;
             }
-
-            c.TextCenter("Arrows navigate     Ins hide     End quit",
-                r.X + r.Width / 2f, r.Bottom - c.S(FooterH / 2f), 10.5f, c.T.TextDim);
         }
     }
 }

@@ -84,33 +84,31 @@ namespace GlassOverlay
             }
         }
 
-        // Themed card: soft shadow, background, hairline border.
+        // Themed card: flat background with a hairline border and a barely visible shadow.
         public void Surface(RectangleF r, float radius)
         {
-            for (int i = 4; i >= 1; i--)
+            for (int i = 2; i >= 1; i--)
             {
-                float grow = S(2.5f) * i;
-                var sr = new RectangleF(r.X - grow, r.Y - grow + S(3f), r.Width + grow * 2, r.Height + grow * 2);
-                Fill(sr, Color.FromArgb(7, 0, 0, 0), radius + grow);
+                float grow = S(1.5f) * i;
+                var sr = new RectangleF(r.X - grow, r.Y - grow + S(1.5f), r.Width + grow * 2, r.Height + grow * 2);
+                Fill(sr, Color.FromArgb(10, 0, 0, 0), radius + grow);
             }
             Fill(r, T.Surface, radius);
             Stroke(r, T.Hairline, radius);
         }
 
-        // Small "<" or ">" made of two strokes.
-        public void Chevron(float cx, float cy, int dir, Color c)
+        // Small chevron made of two strokes. angle: 0 points right, 90 down, 180 left.
+        public void Chevron(float cx, float cy, float angle, Color c, float size = 4f)
         {
-            float w = S(3f), h = S(5f);
-            using (var pen = new Pen(c, S(1.5f)))
+            float a = angle * (float)Math.PI / 180f;
+            float cos = (float)Math.Cos(a), sin = (float)Math.Sin(a);
+            float w = S(size) * 0.55f, h = S(size);
+            Func<float, float, PointF> P = (px, py) => new PointF(cx + px * cos - py * sin, cy + px * sin + py * cos);
+            using (var pen = new Pen(c, S(1.4f)))
             {
                 pen.StartCap = pen.EndCap = LineCap.Round;
                 pen.LineJoin = LineJoin.Round;
-                G.DrawLines(pen, new[]
-                {
-                    new PointF(cx - w * dir, cy - h),
-                    new PointF(cx + w * dir, cy),
-                    new PointF(cx - w * dir, cy + h),
-                });
+                G.DrawLines(pen, new[] { P(-w, -h), P(w, 0), P(-w, h) });
             }
         }
 

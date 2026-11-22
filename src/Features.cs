@@ -8,11 +8,11 @@ namespace GlassOverlay
     //  THIS IS THE FILE YOU EDIT.
     //
     //  1) In the constructor, add menu entries:
-    //       menu.Section("Title");                       group header
+    //       menu.Section("Title");                       collapsible group header
     //       menu.Toggle("Name", on, Keys.F5);            on/off       -> .On
     //       menu.Slider("Name", min, max, value, step);  number       -> .Value
     //       menu.Choice("Name", "A", "B", "C");          pick one     -> .Index / .Text
-    //       menu.Button("Name", () => { ... });          run an action
+    //       menu.Button("Name", () => { ... });          pill button that runs an action
     //     Optional: entry.Changed = () => { ... };       react to a change
     //
     //  2) In Draw(), use those values to draw. Canvas helpers:
@@ -48,8 +48,8 @@ namespace GlassOverlay
 
             menu.Section("Interface");
             clock = menu.Toggle("Clock", true);
-            theme = menu.Choice("Theme", "Light", "Dark");
-            theme.Changed = () => Theme.Current = theme.Index == 0 ? Theme.Light : Theme.Dark;
+            theme = menu.Choice("Theme", "Dark", "Light");
+            theme.Changed = () => Theme.Current = theme.Index == 0 ? Theme.Dark : Theme.Light;
             menu.Button("Reset to defaults", menu.ResetAll);
         }
 
@@ -94,11 +94,11 @@ namespace GlassOverlay
         void DrawClock(Canvas c)
         {
             string text = DateTime.Now.ToString("HH:mm");
-            float w = c.Measure(text, 13f, true) + c.S(28f);
-            float h = c.S(30f);
-            var r = new RectangleF(c.Width - c.S(24f) - w, c.S(24f), w, h);
-            c.Surface(r, h / 2f);
-            c.TextCenter(text, r.X + w / 2f, r.Y + h / 2f, 13f, c.T.Text, true);
+            float w = c.Measure(text, 12.5f) + c.S(22f);
+            float h = c.S(28f);
+            var r = new RectangleF(c.Width - c.S(20f) - w, c.S(20f), w, h);
+            c.Surface(r, c.S(8f));
+            c.TextCenter(text, r.X + w / 2f, r.Y + h / 2f, 12.5f, c.T.Text);
         }
     }
 }
