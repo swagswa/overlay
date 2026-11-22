@@ -85,6 +85,7 @@ namespace GlassOverlay
 
         [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
         [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);

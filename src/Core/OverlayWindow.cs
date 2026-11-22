@@ -3,12 +3,14 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.IO;
 using System.Windows.Forms;
 
 namespace GlassOverlay
 {
     // Click-through, topmost, per-pixel-alpha window that follows the target window's client area.
     // It only redraws when something changes, so it costs nothing while idle.
+    // Target window, keys and the settings file are configured in Config.cs.
     internal sealed class OverlayWindow : Form
     {
         readonly Menu menu = new Menu();
@@ -19,8 +21,9 @@ namespace GlassOverlay
         readonly Dictionary<Keys, double> held = new Dictionary<Keys, double>();
 
         IntPtr target;
+        bool targetFound, wasActive;
         Rectangle area;
-        double last, nextTargetCheck;
+        double last, nextTargetCheck, saveAt;
         int lastSecond = -1;
         bool dirty = true;
 
@@ -29,8 +32,9 @@ namespace GlassOverlay
 
         public OverlayWindow(string targetTitle)
         {
-            this.targetTitle = targetTitle;
+            this.targetTitle = targetTitle ?? Config.TargetTitle;
             features = new Features(menu);
+            LoadSettings();
 
             int screenH = Screen.PrimaryScreen.Bounds.Height;
             Theme.Scale = screenH >= 2000 ? 1.5f : (screenH >= 1400 ? 1.25f : 1f);
@@ -78,11 +82,26 @@ namespace GlassOverlay
                 nextTargetCheck = now + 0.25;
             }
 
-            PollKeys(now);
+            bool active = IsActive();
+            if (active != wasActive)
+            {
+                wasActive = active;
+                held.Clear();
+                dirty = true;
+            }
+            if (active) PollKeys(now);
+
             bool moving = menu.Update(dt);
+            bool changed = features.Update(dt);
+
+            if (saveAt > 0 && now >= saveAt)
+            {
+                SaveSettings();
+                saveAt = 0;
+            }
 
             int sec = DateTime.Now.Second;
-            if (dirty || moving || sec != lastSecond)
+            if (dirty || moving || changed || sec != lastSecond)
             {
                 Render();
                 lastSecond = sec;
@@ -95,15 +114,17 @@ namespace GlassOverlay
         void UpdateTarget()
         {
             Rectangle r = Screen.PrimaryScreen.Bounds;
-            if (targetTitle != null)
+            targetFound = false;
+            if (HasTarget)
             {
-                if (!Native.IsWindow(target)) target = Native.FindWindow(null, targetTitle);
+                if (!Native.IsWindow(target)) target = FindTarget();
                 Native.RECT cr;
                 if (target != IntPtr.Zero && !Native.IsIconic(target) && Native.GetClientRect(target, out cr) && cr.Right > 0 && cr.Bottom > 0)
                 {
                     var origin = new Native.POINT(0, 0);
                     Native.ClientToScreen(target, ref origin);
                     r = new Rectangle(origin.X, origin.Y, cr.Right, cr.Bottom);
+                    targetFound = true;
                 }
             }
 
@@ -116,12 +137,61 @@ namespace GlassOverlay
             }
         }
 
+        bool HasTarget
+        {
+            get { return targetTitle != null || Config.TargetProcess != null; }
+        }
+
+        IntPtr FindTarget()
+        {
+            if (targetTitle != null) return Native.FindWindow(null, targetTitle);
+            string name = Path.GetFileNameWithoutExtension(Config.TargetProcess);
+            IntPtr found = IntPtr.Zero;
+            foreach (var p in Process.GetProcessesByName(name))
+            {
+                if (found == IntPtr.Zero && p.MainWindowHandle != IntPtr.Zero) found = p.MainWindowHandle;
+                p.Dispose();
+            }
+            return found;
+        }
+
+        // Without a target the overlay is always on. With one, it shows only while the game is
+        // running (and, if Config.OnlyWhenTargetFocused, only while the game is in front).
+        bool IsActive()
+        {
+            if (!HasTarget) return true;
+            if (!targetFound) return false;
+            return !Config.OnlyWhenTargetFocused || Native.GetForegroundWindow() == target;
+        }
+
+        // ---------- settings ----------
+
+        string SettingsPath
+        {
+            get { return Config.SettingsFile == null ? null : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Config.SettingsFile); }
+        }
+
+        void LoadSettings()
+        {
+            if (SettingsPath == null) return;
+            try { menu.LoadFrom(SettingsPath); }
+            catch (IOException) { } // unreadable file: start with defaults
+        }
+
+        void SaveSettings()
+        {
+            if (SettingsPath == null) return;
+            try { menu.SaveTo(SettingsPath); }
+            catch (IOException) { }               // folder not writable: keep running without saving
+            catch (UnauthorizedAccessException) { }
+        }
+
         // ---------- input ----------
 
         void PollKeys(double now)
         {
-            Key(Keys.Insert, now, false, () => menu.Visible = !menu.Visible);
-            Key(Keys.End, now, false, Close);
+            Key(Config.MenuKey, now, false, () => menu.Visible = !menu.Visible);
+            Key(Config.QuitKey, now, false, Close);
 
             if (menu.Visible)
             {
@@ -156,12 +226,14 @@ namespace GlassOverlay
                 held[key] = now + 0.35;
                 action();
                 dirty = true;
+                saveAt = now + 0.5;
             }
             else if (repeat && now >= next)
             {
                 held[key] = now + 0.07;
                 action();
                 dirty = true;
+                saveAt = now + 0.5;
             }
         }
 
@@ -203,9 +275,12 @@ namespace GlassOverlay
             using (var g = Graphics.FromImage(surface))
             {
                 g.Clear(Color.Transparent);
-                var c = new Canvas(g, area.Width, area.Height);
-                features.Draw(c);
-                menu.Draw(c);
+                if (wasActive) // inactive: present an empty frame
+                {
+                    var c = new Canvas(g, area.Width, area.Height);
+                    features.Draw(c);
+                    menu.Draw(c);
+                }
             }
 
             IntPtr screenDc = Native.GetDC(IntPtr.Zero);
@@ -230,6 +305,7 @@ namespace GlassOverlay
         {
             timer.Stop();
             timer.Dispose();
+            SaveSettings();
             FreeSurface();
             base.OnFormClosed(e);
         }

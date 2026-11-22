@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
+using System.IO;
 using System.Windows.Forms;
 
 namespace GlassOverlay
@@ -26,6 +28,10 @@ namespace GlassOverlay
         public virtual void Press() { Change(1); }     // Enter or hotkey
         public abstract void Reset();
         public virtual bool Animate(float dt) { return false; } // true while still moving
+
+        // Saving to overlay.ini. Return null for entries that have nothing to save.
+        public virtual string Save() { return null; }
+        public virtual void Load(string value) { }
 
         // Draws the whole row. r is the row rectangle, inner content starts at r.X + padding.
         public virtual void Draw(Canvas c, RectangleF r, float pad, bool selected)
@@ -53,6 +59,8 @@ namespace GlassOverlay
         public override float Height { get { return Theme.SectionHeight; } }
         public override void Change(int dir) { Collapsed = !Collapsed; Notify(); }
         public override void Reset() { }
+        public override string Save() { return Collapsed ? "collapsed" : "open"; }
+        public override void Load(string v) { Collapsed = v == "collapsed"; turn = Collapsed ? 1f : 0f; }
 
         public override bool Animate(float dt)
         {
@@ -79,6 +87,8 @@ namespace GlassOverlay
 
         public override void Change(int dir) { On = !On; Notify(); }
         public override void Reset() { if (On != Default) { On = Default; Notify(); } }
+        public override string Save() { return On ? "on" : "off"; }
+        public override void Load(string v) { On = v == "on"; knob = On ? 1f : 0f; Notify(); }
 
         public override bool Animate(float dt)
         {
@@ -117,6 +127,15 @@ namespace GlassOverlay
 
         public override void Press() { }
         public override void Reset() { if (Value != Default) { Value = Default; Notify(); } }
+        public override string Save() { return Value.ToString(CultureInfo.InvariantCulture); }
+
+        public override void Load(string v)
+        {
+            float f;
+            if (!float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out f)) return;
+            Value = shown = Clamp(f);
+            Notify();
+        }
 
         public override bool Animate(float dt)
         {
@@ -162,6 +181,15 @@ namespace GlassOverlay
         }
 
         public override void Reset() { if (Index != Default) { Index = Default; Notify(); } }
+        public override string Save() { return Text; }
+
+        public override void Load(string v)
+        {
+            int i = Array.IndexOf(Options, v);
+            if (i < 0) return;
+            Index = i;
+            Notify();
+        }
 
         protected override void DrawValue(Canvas c, float right, float cy, bool selected)
         {
@@ -261,6 +289,38 @@ namespace GlassOverlay
         public void ResetAll()
         {
             foreach (var it in Items) it.Reset();
+        }
+
+        // Stores entries as "Section/Label=value" lines.
+        public void SaveTo(string path)
+        {
+            var lines = new List<string>();
+            string section = "";
+            foreach (var it in Items)
+            {
+                if (it is Section) section = it.Label;
+                string v = it.Save();
+                if (v != null) lines.Add(section + "/" + it.Label + "=" + v);
+            }
+            File.WriteAllLines(path, lines.ToArray());
+        }
+
+        public void LoadFrom(string path)
+        {
+            if (!File.Exists(path)) return;
+            var values = new Dictionary<string, string>();
+            foreach (var line in File.ReadAllLines(path))
+            {
+                int eq = line.IndexOf('=');
+                if (eq > 0) values[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();
+            }
+            string section = "";
+            foreach (var it in Items)
+            {
+                if (it is Section) section = it.Label;
+                string v;
+                if (values.TryGetValue(section + "/" + it.Label, out v)) it.Load(v);
+            }
         }
 
         T Add<T>(T item) where T : MenuItem

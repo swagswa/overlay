@@ -1,61 +1,99 @@
 # Overlay
 
-Minimal, click-through overlay for Windows, drawn with GDI+ on a per-pixel-alpha layered window.
-Flat dark and light themes, compact rows, collapsible sections, keyboard menu. Idles at ~0% CPU: it only redraws when something changes.
+Minimal in-game overlay menu for Windows: toggles, sliders, choices and buttons you wire to your own code.
+Flat dark/light themes, collapsible sections, hotkeys, settings saved between runs.
+Click-through, follows the game window, hides when you alt-tab, idles at ~0% CPU.
 
 ![Dark theme](docs/preview.png)
 
 Inspired by [xCENTx/Simple-GDI-Overlay](https://github.com/xCENTx/Simple-GDI-Overlay), rewritten from scratch.
 
-## Build and run
+## Quick start
 
-Needs only .NET Framework 4.x (preinstalled on Windows 10/11).
+Needs only .NET Framework 4.x (preinstalled on Windows 10/11). No Visual Studio required.
 
-```
-build.cmd
-bin\Overlay.exe                     overlay on the primary screen
-bin\Overlay.exe "Window Title"      overlay attached to that window
-bin\Overlay.exe --preview out.png   render a preview frame (add --light for the light theme)
-```
+1. Open `src/Config.cs`, set your game: `TargetProcess = "MyGame.exe";`
+2. Run `build.cmd`
+3. Start `bin\Overlay.exe`, then the game (any order works)
 
 | Key | Action |
 |-----|--------|
 | Insert | show / hide menu |
 | Up / Down | select |
-| Left / Right | change value |
+| Left / Right | change value, collapse/expand section |
 | Enter | toggle / press |
 | End | quit |
+| per-entry hotkeys | work even when the menu is hidden |
 
-## Add your own menu entry
+## Editing: you only need 3 files
 
-Edit **`src/Features.cs`** only. Declare an entry in the constructor, then use its value in `Draw()`:
+| File | What you change there |
+|------|-----------------------|
+| `src/Features.cs` | menu entries and what they do |
+| `src/Config.cs` | game window, menu/quit keys, settings file, show only when focused |
+| `src/Ui/Theme.cs` | colors, sizes, fonts |
+
+After any change run `build.cmd` again.
+
+### Add a menu entry
+
+In `src/Features.cs`: declare a field, create the entry in the constructor, use its value.
 
 ```csharp
-readonly Toggle fps;                                  // 1. field
+readonly Toggle myFeature;                                   // 1. field
 
-fps = menu.Toggle("FPS counter", false, Keys.F7);     // 2. constructor (hotkey optional)
+myFeature = menu.Toggle("My feature", false, Keys.F8);       // 2. constructor (hotkey optional)
 
-if (fps.On) c.Text("60 FPS", c.S(24), c.S(70), 13f, c.T.Text);   // 3. Draw()
+public bool Update(float dt)                                 // 3a. logic that runs all the time
+{
+    if (myFeature.On) { /* your code, ~60 times per second */ }
+    return false;
+}
+
+myFeature.Changed = () => { /* runs once on every change */ };   // 3b. or react to changes
 ```
 
 | Entry | Create | Read |
 |-------|--------|------|
+| Section | `menu.Section("Title")` | collapsible; `collapsed: true` to start closed |
 | Toggle | `menu.Toggle("Name", true, Keys.F5)` | `.On` |
-| Slider | `menu.Slider("Name", min, max, value, step)` | `.Value` |
+| Slider | `menu.Slider("Name", min, max, value, step)` | `.Value` (set `.Format = "0.0"` for decimals) |
 | Choice | `menu.Choice("Name", "A", "B", "C")` | `.Index`, `.Text` |
-| Button | `menu.Button("Name", () => DoSomething())` | pill; `filled: true` for primary |
-| Section | `menu.Section("Title")` | collapsible, `.Collapsed` |
+| Button | `menu.Button("Name", () => DoSomething())` | pill; `filled: true` for a primary button |
 
-Every entry has `Changed = () => { ... }` to react to a change.
-Drawing helpers on `Canvas`: `Text`, `TextRight`, `TextCenter`, `Fill`, `Stroke`, `Circle`, `Ring`, `Line`, `Surface`; wrap sizes in `c.S()` so they scale on high-DPI screens.
+Entries appear in the menu in the order you create them.
+
+### Draw something on screen
+
+`Draw(Canvas c)` in `Features.cs` runs on every redraw. `(0,0)` is the top-left corner of the game window.
+Helpers: `c.Text`, `c.TextRight`, `c.TextCenter`, `c.Fill`, `c.Stroke`, `c.Circle`, `c.Ring`, `c.Line`, `c.Surface`.
+Wrap sizes in `c.S()` so they scale on high-DPI screens. Colors of the current theme: `c.T.Text`, `c.T.TextDim`, ...
+
+The overlay redraws after key presses and once per second. For smoother updates return `true` from `Update()`.
+
+### Saved settings
+
+Every value is saved to `bin\overlay.ini` and restored on start. Keys look like `Crosshair/Size=8`,
+so renaming a section or an entry resets that entry to its default. Delete the file to reset everything.
+
+## Commands
+
+```
+build.cmd                              build bin\Overlay.exe
+test.cmd                               run the settings tests
+bin\Overlay.exe "Window Title"         attach to a window by title (overrides Config.cs)
+bin\Overlay.exe --preview out.png      render a preview image (add --light for the light theme)
+```
 
 ## Project layout
 
-| File | What |
+| Path | What |
 |------|------|
-| `src/Features.cs` | menu entries and what they draw (edit this) |
+| `src/Features.cs` | your menu entries, logic and drawing |
+| `src/Config.cs` | general settings |
 | `src/Ui/Theme.cs` | colors, sizes, fonts |
-| `src/Ui/Menu.cs` | menu entry types, navigation, menu drawing |
+| `src/Ui/Menu.cs` | entry types, navigation, saving, menu drawing |
 | `src/Ui/Canvas.cs` | drawing helpers |
-| `src/Core/OverlayWindow.cs` | layered window, window tracking, input, render loop |
+| `src/Core/OverlayWindow.cs` | layered window, game window tracking, input, render loop |
 | `src/Core/Native.cs` | Win32 imports |
+| `tests/` | settings round-trip test |
