@@ -65,6 +65,29 @@ myFeature.Changed = () => { /* runs once on every change */ };   // 3b. or react
 
 Entries appear in the menu in the order you create them.
 
+### Widgets (ready-made windows)
+
+Also in the `Features.cs` constructor. Remove a line to drop a widget, set `.Visible = false` to hide it,
+or tie it to a menu toggle with `.ShowIf = () => toggle.On`.
+
+```csharp
+widgets.Watermark("My Overlay");                         // title + clock, top-right
+
+var stats = widgets.Window("Stats", -20, 64);            // draggable window
+stats.Line("Kills", () => kills.ToString());             // label + live value
+stats.Line("Mode", () => mode.Text, () => enabled.On);   // dimmed while enabled.On is false
+stats.Line("Any plain text");
+
+widgets.Keybinds(menu, -20, 166);                        // lists every entry with a hotkey
+
+var toasts = widgets.Notifications(menu);                // toast on every menu change
+toasts.Show("Saved", "Profile 1");                       // or from your own code
+```
+
+Positions are in pixels from the top-left; negative values count from the right/bottom edge.
+Windows can be dragged with the mouse while the menu is open; their positions are saved.
+Own widget: subclass `Widget`, implement `Draw(Canvas c)`, add it with `widgets.Add(new MyWidget())`.
+
 ### Draw something on screen
 
 `Draw(Canvas c)` in `Features.cs` runs on every redraw. `(0,0)` is the top-left corner of the game window.
@@ -75,7 +98,7 @@ The overlay redraws after key presses and once per second. For smoother updates 
 
 ### Saved settings
 
-Every value is saved to `bin\overlay.ini` and restored on start. Keys look like `Crosshair/Size=8`,
+Every value and window position is saved to `bin\overlay.ini` and restored on start. Keys look like `Crosshair/Size=8`,
 so renaming a section or an entry resets that entry to its default. Delete the file to reset everything.
 
 ## Commands
@@ -96,6 +119,8 @@ bin\Overlay.exe --preview out.png      render a preview image (add --light for t
 | `src/Ui/Theme.cs` | colors, sizes, fonts |
 | `src/Ui/Menu.cs` | entry types, navigation, saving, menu drawing |
 | `src/Ui/Canvas.cs` | drawing helpers |
+| `src/Widgets/` | watermark, info window, keybind list, notifications |
 | `src/Core/OverlayWindow.cs` | layered window, game window tracking, input, render loop |
+| `src/Core/SettingsFile.cs` | overlay.ini reading/writing |
 | `src/Core/Native.cs` | Win32 imports |
 | `tests/` | settings round-trip test |

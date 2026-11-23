@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
-using System.IO;
 using System.Windows.Forms;
 
 namespace GlassOverlay
@@ -20,6 +19,7 @@ namespace GlassOverlay
         public string Label;
         public Keys Hotkey = Keys.None;   // works even when the menu is hidden
         public Action Changed;            // called after the value changes
+        internal Menu Owner;
 
         public virtual float Height { get { return Theme.RowHeight; } }
         public virtual bool DrawsOwnHighlight { get { return false; } }
@@ -36,6 +36,9 @@ namespace GlassOverlay
         public virtual string Save() { return null; }
         public virtual void Load(string value) { }
 
+        // Short state text for notifications ("On", "12", "Circle"). null = do not report.
+        public virtual string Describe() { return null; }
+
         // Draws the whole row. r is the row rectangle, inner content starts at r.X + padding.
         public virtual void Draw(Canvas c, RectangleF r, float pad, bool selected)
         {
@@ -51,6 +54,7 @@ namespace GlassOverlay
         protected void Notify()
         {
             if (Changed != null) Changed();
+            if (Owner != null) Owner.RaiseItemChanged(this);
         }
     }
 
@@ -92,6 +96,7 @@ namespace GlassOverlay
         public override void Change(int dir) { On = !On; Notify(); }
         public override void Reset() { if (On != Default) { On = Default; Notify(); } }
         public override string Save() { return On ? "on" : "off"; }
+        public override string Describe() { return On ? "On" : "Off"; }
         public override void Load(string v) { On = v == "on"; knob = On ? 1f : 0f; Notify(); }
 
         public override bool Animate(float dt)
@@ -143,6 +148,7 @@ namespace GlassOverlay
 
         public override void Reset() { if (Value != Default) { Value = Default; Notify(); } }
         public override string Save() { return Value.ToString(CultureInfo.InvariantCulture); }
+        public override string Describe() { return Value.ToString(Format); }
 
         public override void Load(string v)
         {
@@ -197,6 +203,7 @@ namespace GlassOverlay
 
         public override void Reset() { if (Index != Default) { Index = Default; Notify(); } }
         public override string Save() { return Text; }
+        public override string Describe() { return Text; }
 
         public override void Load(string v)
         {
@@ -228,6 +235,7 @@ namespace GlassOverlay
 
         public override bool DrawsOwnHighlight { get { return true; } }
         public override bool UsesWheel { get { return false; } }
+        public override string Describe() { return "Done"; }
         public override void Change(int dir) { Press(); }
 
         public override void Press()
@@ -273,6 +281,15 @@ namespace GlassOverlay
 
         public Action CloseRequested;   // the header close button was clicked
 
+        // Fires after any entry changes (not while loading saved settings).
+        public event Action<MenuItem> ItemChanged;
+        bool importing;
+
+        internal void RaiseItemChanged(MenuItem item)
+        {
+            if (!importing && ItemChanged != null) ItemChanged(item);
+        }
+
         int selected = -1;
         float selTop;   // animated y offset of the highlight (unscaled)
         float fade;     // 0 hidden .. 1 shown
@@ -315,40 +332,40 @@ namespace GlassOverlay
             foreach (var it in Items) it.Reset();
         }
 
-        // Stores entries as "Section/Label=value" lines.
-        public void SaveTo(string path)
+        // Entries are stored as "Section/Label" = value.
+        public void Export(IDictionary<string, string> values)
         {
-            var lines = new List<string>();
             string section = "";
             foreach (var it in Items)
             {
                 if (it is Section) section = it.Label;
                 string v = it.Save();
-                if (v != null) lines.Add(section + "/" + it.Label + "=" + v);
+                if (v != null) values[section + "/" + it.Label] = v;
             }
-            File.WriteAllLines(path, lines.ToArray());
         }
 
-        public void LoadFrom(string path)
+        public void Import(IDictionary<string, string> values)
         {
-            if (!File.Exists(path)) return;
-            var values = new Dictionary<string, string>();
-            foreach (var line in File.ReadAllLines(path))
+            importing = true;
+            try
             {
-                int eq = line.IndexOf('=');
-                if (eq > 0) values[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();
+                string section = "";
+                foreach (var it in Items)
+                {
+                    if (it is Section) section = it.Label;
+                    string v;
+                    if (values.TryGetValue(section + "/" + it.Label, out v)) it.Load(v);
+                }
             }
-            string section = "";
-            foreach (var it in Items)
+            finally
             {
-                if (it is Section) section = it.Label;
-                string v;
-                if (values.TryGetValue(section + "/" + it.Label, out v)) it.Load(v);
+                importing = false;
             }
         }
 
         T Add<T>(T item) where T : MenuItem
         {
+            item.Owner = this;
             Items.Add(item);
             if (selected < 0) selected = Items.Count - 1;
             selTop = TopOf(selected);

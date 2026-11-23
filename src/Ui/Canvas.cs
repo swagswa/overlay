@@ -209,6 +209,13 @@ namespace GlassOverlay
             return Math.Abs(target - v) < 0.001f ? target : v;
         }
 
+        public static float OutCubic(float t)
+        {
+            t = t < 0f ? 0f : (t > 1f ? 1f : t);
+            float u = 1f - t;
+            return 1f - u * u * u;
+        }
+
         public static Color Mix(Color a, Color b, float t)
         {
             t = t < 0f ? 0f : (t > 1f ? 1f : t);

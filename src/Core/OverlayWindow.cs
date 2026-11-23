@@ -14,6 +14,7 @@ namespace GlassOverlay
     internal sealed class OverlayWindow : Form
     {
         readonly Menu menu = new Menu();
+        readonly Widgets widgets = new Widgets();
         readonly Features features;
         readonly string targetTitle;
         readonly Timer timer = new Timer();
@@ -33,7 +34,7 @@ namespace GlassOverlay
         public OverlayWindow(string targetTitle)
         {
             this.targetTitle = targetTitle ?? Config.TargetTitle;
-            features = new Features(menu);
+            features = new Features(menu, widgets);
             menu.CloseRequested = Close;
             LoadSettings();
 
@@ -95,6 +96,7 @@ namespace GlassOverlay
             SetInteractive(active && menu.Visible);
             bool moving = menu.Update(dt);
             bool changed = features.Update(dt);
+            changed |= widgets.Update(dt);
 
             if (saveAt > 0 && now >= saveAt)
             {
@@ -177,7 +179,7 @@ namespace GlassOverlay
             int style = Native.GetWindowLong(Handle, Native.GWL_EXSTYLE);
             style = on ? style & ~Native.WS_EX_TRANSPARENT : style | Native.WS_EX_TRANSPARENT;
             Native.SetWindowLong(Handle, Native.GWL_EXSTYLE, style);
-            if (!on) menu.MouseUp();
+            if (!on) { menu.MouseUp(); widgets.MouseUp(); }
         }
 
         void MouseChanged()
@@ -199,18 +201,26 @@ namespace GlassOverlay
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
+            if (widgets.IsDragging)
+            {
+                widgets.MouseMove(e.Location);
+                dirty = true;
+                return;
+            }
             if (menu.MouseMove(e.Location)) dirty = true;
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
-            menu.MouseDown(e.Location, e.Button);
+            if (menu.Contains(e.Location)) menu.MouseDown(e.Location, e.Button);
+            else if (e.Button == MouseButtons.Left) widgets.MouseDown(e.Location);
             MouseChanged();
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             menu.MouseUp();
+            widgets.MouseUp();
             MouseChanged();
         }
 
@@ -236,14 +246,25 @@ namespace GlassOverlay
         void LoadSettings()
         {
             if (SettingsPath == null) return;
-            try { menu.LoadFrom(SettingsPath); }
+            try
+            {
+                var values = SettingsFile.Read(SettingsPath);
+                menu.Import(values);
+                widgets.Import(values);
+            }
             catch (IOException) { } // unreadable file: start with defaults
         }
 
         void SaveSettings()
         {
             if (SettingsPath == null) return;
-            try { menu.SaveTo(SettingsPath); }
+            try
+            {
+                var values = new Dictionary<string, string>();
+                menu.Export(values);
+                widgets.Export(values);
+                SettingsFile.Write(SettingsPath, values);
+            }
             catch (IOException) { }               // folder not writable: keep running without saving
             catch (UnauthorizedAccessException) { }
         }
@@ -341,6 +362,7 @@ namespace GlassOverlay
                 {
                     var c = new Canvas(g, area.Width, area.Height);
                     features.Draw(c);
+                    widgets.Draw(c);
                     menu.Draw(c);
                 }
             }
@@ -380,12 +402,18 @@ namespace GlassOverlay
         {
             const int w = 1600, h = 900;
             var menu = new Menu();
-            var features = new Features(menu);
+            var widgets = new Widgets();
+            var features = new Features(menu, widgets);
             if (light)
                 foreach (var it in menu.Items)
                     if (it.Label == "Theme") it.Change(1);
             menu.Move(2);
-            for (int i = 0; i < 120; i++) menu.Update(1f / 60f);
+            foreach (var widget in widgets.All)
+            {
+                var n = widget as Notifications;
+                if (n != null) n.Show("Crosshair", "Style: Dot");
+            }
+            for (int i = 0; i < 60; i++) { menu.Update(1f / 60f); widgets.Update(1f / 60f); }
 
             using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
             using (var g = Graphics.FromImage(bmp))
@@ -397,6 +425,7 @@ namespace GlassOverlay
                 var c = new Canvas(g, w, h);
                 c.Fill(new RectangleF(0, h * 0.62f, w, h * 0.38f), Color.FromArgb(70, 20, 26, 30));
                 features.Draw(c);
+                widgets.Draw(c);
                 menu.Draw(c);
                 bmp.Save(path, ImageFormat.Png);
             }
